@@ -416,11 +416,11 @@ pub fn compute_assistant_settings(
     };
 
     // 5. Maximizer / Loudness Target
-    let target_lufs = round_n(reference.integrated_lufs.clamp(-16.0, -6.5), 1);
+    let target_lufs = round_n(reference.integrated_lufs.clamp(-16.0, -7.0), 1);
     params.maximizer.target_lufs = target_lufs;
     params.maximizer.ceiling_dbtp = -1.0;
-    params.maximizer.release_ms = if target_lufs > -9.0 { 65.0 } else { 95.0 };
-    params.maximizer.soft_clip = round_n((0.15 + 0.05 * (target_lufs + 11.0).max(0.0)).clamp(0.12, 0.45), 2);
+    params.maximizer.release_ms = if target_lufs > -9.0 { 70.0 } else { 95.0 };
+    params.maximizer.soft_clip = round_n((0.10 + 0.03 * (target_lufs + 11.0).max(0.0)).clamp(0.08, 0.28), 2);
 
     let lufs_diff = target_lufs - target.integrated_lufs;
     insights.push(AssistantInsight {

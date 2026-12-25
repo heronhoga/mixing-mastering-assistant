@@ -41,6 +41,19 @@ impl BiquadCoeffs {
         Self { b0, b1, b2, a1, a2 }
     }
 
+    /// 2nd-order Butterworth all-pass filter matching the phase of an LR4 crossover sum.
+    pub fn allpass2(fc: f64, sr: f64) -> Self {
+        let fc_clamped = fc.clamp(10.0, sr * 0.48);
+        let k = (PI * fc_clamped / sr).tan();
+        let norm = 1.0 / (1.0 + std::f64::consts::SQRT_2 * k + k * k);
+        let b0 = (1.0 - std::f64::consts::SQRT_2 * k + k * k) * norm;
+        let b1 = 2.0 * (k * k - 1.0) * norm;
+        let b2 = 1.0;
+        let a1 = b1;
+        let a2 = b0;
+        Self { b0, b1, b2, a1, a2 }
+    }
+
     /// ITU-R BS.1770-4 Stage 1 (pre-filter high-shelf) & Stage 2 (RLB high-pass).
     pub fn k_weighting_pair(sr: f64) -> [Self; 2] {
         let f0 = 1681.974450955533_f64;
@@ -117,13 +130,24 @@ pub fn lr4_split_stereo(audio: &StereoAudio, fc: f64) -> (StereoAudio, StereoAud
     )
 }
 
-/// Phase-coherent 4-band Linkwitz-Riley 4th-order crossover split (120 / 700 / 4000 Hz).
+/// Phase-coherent 4-band Linkwitz-Riley 4th-order crossover split (120 / 700 / 4000 Hz)
+/// with all-pass phase compensation so all 4 bands sum with flat 0.00 dB magnitude response.
 pub fn split_lr4_4bands(audio: &StereoAudio) -> [StereoAudio; 4] {
     let [f1, f2, f3] = BAND_EDGES;
+    let sr = audio.sr as f64;
+    let ap_f1 = [BiquadCoeffs::allpass2(f1, sr)];
+    let ap_f3 = [BiquadCoeffs::allpass2(f3, sr)];
+
     let (lower_half, upper_half) = lr4_split_stereo(audio, f2);
     let ((low, low_mid), (high_mid, high)) = rayon::join(
-        || lr4_split_stereo(&lower_half, f1),
-        || lr4_split_stereo(&upper_half, f3),
+        || {
+            let aligned = filter_stereo_cascade(&lower_half, &ap_f3);
+            lr4_split_stereo(&aligned, f1)
+        },
+        || {
+            let aligned = filter_stereo_cascade(&upper_half, &ap_f1);
+            lr4_split_stereo(&aligned, f3)
+        },
     );
     [low, low_mid, high_mid, high]
 }

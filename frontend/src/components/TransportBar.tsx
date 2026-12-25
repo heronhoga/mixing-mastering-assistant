@@ -189,7 +189,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({
       ? abGains.target_db
       : activeSource === 'reference'
       ? abGains.reference_db
-      : 0;
+      : abGains.master_db;
 
   return (
     <footer

@@ -8,8 +8,8 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 use rustfft::{num_complex::Complex64, FftPlanner};
 
-use super::analyzer::analyze_audio;
-use super::biquad::{lr4_split_stereo, split_lr4_4bands};
+use super::analyzer::{analyze_audio, measure_true_peak_linear};
+use super::biquad::{filter_stereo_cascade, lr4_split_stereo, split_lr4_4bands, BiquadCoeffs};
 use super::processor::compress_band;
 use super::{round_n, StemStrip, StereoAudio, TrackAnalysis, BAND_NAMES, EPS};
 
@@ -248,9 +248,16 @@ fn apply_3band_eq(audio: &StereoAudio, low_db: f64, mid_db: f64, high_db: f64) -
     if low_db.abs() < 0.05 && mid_db.abs() < 0.05 && high_db.abs() < 0.05 {
         return audio.clone();
     }
-    let nyq = 0.5 * (audio.sr as f64);
-    let (low, upper) = lr4_split_stereo(audio, 180.0_f64.min(nyq * 0.4));
-    let (mid, high) = lr4_split_stereo(&upper, 3500.0_f64.min(nyq * 0.85));
+    let sr = audio.sr as f64;
+    let nyq = 0.5 * sr;
+    let f_lo = 180.0_f64.min(nyq * 0.4);
+    let f_hi = 3500.0_f64.min(nyq * 0.85);
+    let (low_raw, upper) = lr4_split_stereo(audio, f_lo);
+    let ap_hi = [BiquadCoeffs::allpass2(f_hi, sr)];
+    let (low, (mid, high)) = rayon::join(
+        || filter_stereo_cascade(&low_raw, &ap_hi),
+        || lr4_split_stereo(&upper, f_hi),
+    );
 
     let g_lo = 10.0_f64.powf(low_db.clamp(-12.0, 12.0) / 20.0);
     let g_mi = 10.0_f64.powf(mid_db.clamp(-12.0, 12.0) / 20.0);
@@ -307,6 +314,17 @@ pub fn mix_stems(
         for i in 0..n {
             mix.left[i] += sig.left[i] * gain_l * fader;
             mix.right[i] += sig.right[i] * gain_r * fader;
+        }
+    }
+
+    // Mix-bus headroom guard: prevent summed stems from clipping above -1.0 dBTP
+    let max_tp = measure_true_peak_linear(&mix);
+    let bus_ceil = 10.0_f64.powf(-1.0 / 20.0);
+    if max_tp > bus_ceil {
+        let trim = bus_ceil / (max_tp + 1e-9);
+        for i in 0..max_len {
+            mix.left[i] *= trim;
+            mix.right[i] *= trim;
         }
     }
 

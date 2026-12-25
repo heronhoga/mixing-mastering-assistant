@@ -113,29 +113,64 @@ impl SessionState {
     }
 
     fn compute_ab_gains(&self) -> ABGains {
-        let Some(ma) = &self.master_analysis else {
-            return ABGains {
-                master_db: 0.0,
-                target_db: 0.0,
-                reference_db: 0.0,
-            };
-        };
-        let m_lufs = ma.integrated_lufs;
-        let t_lufs = self
-            .target_analysis
-            .as_ref()
-            .map(|a| a.integrated_lufs)
-            .unwrap_or(m_lufs);
-        let r_lufs = self
-            .ref_analysis
-            .as_ref()
-            .map(|a| a.integrated_lufs)
-            .unwrap_or(m_lufs);
-        ABGains {
+        compute_safe_ab_gains(
+            self.master_analysis.as_ref(),
+            self.target_analysis.as_ref(),
+            self.ref_analysis.as_ref(),
+        )
+    }
+}
+
+/// Compute loudness-matched A/B/Reference playback gains without ever boosting any source
+/// past -0.5 dBTP headroom (prevents Web Audio DAC clipping when matching quiet originals to loud masters).
+pub(crate) fn compute_safe_ab_gains(
+    master: Option<&TrackAnalysis>,
+    target: Option<&TrackAnalysis>,
+    reference: Option<&TrackAnalysis>,
+) -> ABGains {
+    let Some(ma) = master else {
+        return ABGains {
             master_db: 0.0,
-            target_db: round_n((m_lufs - t_lufs).clamp(-18.0, 18.0), 2),
-            reference_db: round_n((m_lufs - r_lufs).clamp(-18.0, 18.0), 2),
-        }
+            target_db: 0.0,
+            reference_db: 0.0,
+        };
+    };
+
+    let m_lufs = ma.integrated_lufs;
+    let m_pk = ma.true_peak_dbtp.or(ma.sample_peak_dbfs).unwrap_or(0.0);
+    let m_raw = 0.0_f64;
+
+    let (t_raw, t_out_pk) = if let Some(ta) = target {
+        let off = (m_lufs - ta.integrated_lufs).clamp(-18.0, 18.0);
+        let pk = ta.true_peak_dbtp.or(ta.sample_peak_dbfs).unwrap_or(0.0);
+        (off, Some(pk + off))
+    } else {
+        (0.0, None)
+    };
+
+    let (r_raw, r_out_pk) = if let Some(ra) = reference {
+        let off = (m_lufs - ra.integrated_lufs).clamp(-18.0, 18.0);
+        let pk = ra.true_peak_dbtp.or(ra.sample_peak_dbfs).unwrap_or(0.0);
+        (off, Some(pk + off))
+    } else {
+        (0.0, None)
+    };
+
+    let mut max_out_pk = m_pk + m_raw;
+    if let Some(p) = t_out_pk {
+        max_out_pk = max_out_pk.max(p);
+    }
+    if let Some(p) = r_out_pk {
+        max_out_pk = max_out_pk.max(p);
+    }
+
+    let safe_headroom_db = -0.5;
+    let shift = (max_out_pk - safe_headroom_db).max(0.0);
+
+    ABGains {
+        master_db: round_n((m_raw - shift).clamp(-24.0, 12.0), 2),
+        target_db: round_n((t_raw - shift).clamp(-24.0, 12.0), 2),
+        reference_db: round_n((r_raw - shift).clamp(-24.0, 12.0), 2),
     }
 }
 

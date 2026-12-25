@@ -147,29 +147,22 @@ pub fn measure_lufs(audio: &StereoAudio) -> (f64, f64, f64) {
     (round_n(integrated, 2), round_n(st_max, 2), round_n(lra, 2))
 }
 
-/// 4x oversampled polyphase windowed-sinc peak detector (linear peak).
-pub fn measure_true_peak_linear(audio: &StereoAudio) -> f64 {
-    let n = audio.len();
-    if n == 0 {
-        return 0.0;
-    }
+const TP_HALF: isize = 6;
+const TP_TAPS: usize = (TP_HALF * 2) as usize;
 
-    // Precompute 3 fractional phase FIR kernels (offsets 0.25, 0.50, 0.75) with 12 taps each
-    const HALF: isize = 6;
-    const TAPS: usize = (HALF * 2) as usize;
-    let build_phase = |frac: f64| -> [f64; TAPS] {
-        let mut h = [0.0_f64; TAPS];
+fn build_true_peak_phases() -> [[f64; TP_TAPS]; 3] {
+    let build_phase = |frac: f64| -> [f64; TP_TAPS] {
+        let mut h = [0.0_f64; TP_TAPS];
         let mut sum = 0.0;
-        for idx in 0..TAPS {
-            let k = (idx as isize) - HALF + 1;
+        for idx in 0..TP_TAPS {
+            let k = (idx as isize) - TP_HALF + 1;
             let t = (k as f64) - frac;
             let sinc = if t.abs() < 1e-9 {
                 1.0
             } else {
                 (PI * t).sin() / (PI * t)
             };
-            // Blackman window across [-HALF, HALF]
-            let u = (t + (HALF as f64)) / ((2 * HALF) as f64);
+            let u = (t + (TP_HALF as f64)) / ((2 * TP_HALF) as f64);
             let win = 0.42 - 0.5 * (2.0 * PI * u).cos() + 0.08 * (4.0 * PI * u).cos();
             h[idx] = sinc * win;
             sum += h[idx];
@@ -179,7 +172,67 @@ pub fn measure_true_peak_linear(audio: &StereoAudio) -> f64 {
         }
         h
     };
-    let phases = [build_phase(0.25), build_phase(0.50), build_phase(0.75)];
+    [build_phase(0.25), build_phase(0.50), build_phase(0.75)]
+}
+
+/// Per-sample 4x oversampled polyphase windowed-sinc stereo true-peak envelope.
+/// Evaluates inter-sample interpolation whenever either channel exceeds `interp_thresh`.
+pub fn true_peak_envelope_stereo(audio: &StereoAudio, interp_thresh: f64) -> Vec<f64> {
+    let n = audio.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let phases = build_true_peak_phases();
+    let half = TP_HALF as usize;
+    let left = &audio.left[..n];
+    let right = &audio.right[..n];
+
+    let mut env = vec![0.0_f64; n];
+    env.par_chunks_mut(16384)
+        .enumerate()
+        .for_each(|(chunk_idx, out_chunk)| {
+            let base = chunk_idx * 16384;
+            for (j, slot) in out_chunk.iter_mut().enumerate() {
+                let i = base + j;
+                let al = left[i].abs();
+                let ar = right[i].abs();
+                let mut pk = al.max(ar);
+                if i >= half && i + half < n {
+                    if al > interp_thresh {
+                        for ph in &phases {
+                            let mut acc = 0.0;
+                            for (t_idx, &coef) in ph.iter().enumerate() {
+                                let si = (i as isize) + (t_idx as isize) - TP_HALF + 1;
+                                acc += left[si as usize] * coef;
+                            }
+                            pk = pk.max(acc.abs());
+                        }
+                    }
+                    if ar > interp_thresh {
+                        for ph in &phases {
+                            let mut acc = 0.0;
+                            for (t_idx, &coef) in ph.iter().enumerate() {
+                                let si = (i as isize) + (t_idx as isize) - TP_HALF + 1;
+                                acc += right[si as usize] * coef;
+                            }
+                            pk = pk.max(acc.abs());
+                        }
+                    }
+                }
+                *slot = pk;
+            }
+        });
+    env
+}
+
+/// 4x oversampled polyphase windowed-sinc peak detector (linear peak).
+pub fn measure_true_peak_linear(audio: &StereoAudio) -> f64 {
+    let n = audio.len();
+    if n == 0 {
+        return 0.0;
+    }
+
+    let phases = build_true_peak_phases();
 
     let peak_channel = |ch: &[f64]| -> f64 {
         let len = ch.len();
@@ -194,13 +247,13 @@ pub fn measure_true_peak_linear(audio: &StereoAudio) -> f64 {
                         local_max = a;
                     }
                     let i = base + j;
-                    if i >= (HALF as usize) && i + (HALF as usize) < len {
+                    if i >= (TP_HALF as usize) && i + (TP_HALF as usize) < len {
                         // Only evaluate expensive 4x interpolation when near existing peak or loud sample
                         if a > local_max * 0.45 || a > 0.25 {
                             for ph in &phases {
                                 let mut acc = 0.0;
                                 for (t_idx, &coef) in ph.iter().enumerate() {
-                                    let si = (i as isize) + (t_idx as isize) - HALF + 1;
+                                    let si = (i as isize) + (t_idx as isize) - TP_HALF + 1;
                                     acc += ch[si as usize] * coef;
                                 }
                                 let pa = acc.abs();

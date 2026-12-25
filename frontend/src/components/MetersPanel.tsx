@@ -32,7 +32,7 @@ const LevelBar: React.FC<{ channel: 'L' | 'R'; peak: number; rms: number }> = ({
 }) => {
   const rmsPct = linearToMeterPct(rms);
   const peakPct = linearToMeterPct(peak);
-  const isHot = peakPct >= 92;
+  const isHot = peak >= 0.98;
 
   return (
     <div className="flex items-center gap-2">

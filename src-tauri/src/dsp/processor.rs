@@ -13,7 +13,7 @@ use std::f64::consts::PI;
 use rayon::prelude::*;
 use rustfft::{num_complex::Complex64, FftPlanner};
 
-use super::analyzer::{measure_lufs, measure_true_peak_linear};
+use super::analyzer::{measure_lufs, measure_true_peak_linear, true_peak_envelope_stereo};
 use super::biquad::{filter_stereo_cascade, lr4_split_stereo, split_lr4_4bands, BiquadCoeffs};
 use super::{
     gaussian_smooth_1d, interp_clamped, round_n, spectrum_freqs, DynamicsParams, ExciterParams,
@@ -319,6 +319,8 @@ pub fn apply_multiband_dynamics(audio: &StereoAudio, cfg: &DynamicsParams) -> St
     let mut left = vec![0.0_f64; n];
     let mut right = vec![0.0_f64; n];
     for i in 0..n {
+        let dl = bands[0].left[i] + bands[1].left[i] + bands[2].left[i] + bands[3].left[i];
+        let dr = bands[0].right[i] + bands[1].right[i] + bands[2].right[i] + bands[3].right[i];
         let wl = compressed_bands[0].left[i]
             + compressed_bands[1].left[i]
             + compressed_bands[2].left[i]
@@ -327,8 +329,8 @@ pub fn apply_multiband_dynamics(audio: &StereoAudio, cfg: &DynamicsParams) -> St
             + compressed_bands[1].right[i]
             + compressed_bands[2].right[i]
             + compressed_bands[3].right[i];
-        left[i] = dry * audio.left[i] + amount * wl;
-        right[i] = dry * audio.right[i] + amount * wr;
+        left[i] = dry * dl + amount * wl;
+        right[i] = dry * dr + amount * wr;
     }
 
     StereoAudio {
@@ -417,15 +419,16 @@ pub fn apply_exciter(audio: &StereoAudio, cfg: &ExciterParams) -> StereoAudio {
         let mut s = vec![0.0_f64; n];
         if cfg.mode == "tube" {
             let drive = 1.0 + 2.2 * amount;
-            let mut sq_mean = 0.0;
+            let mut mean = 0.0;
             for i in 0..n {
                 let u = src[i] / norm_div;
-                sq_mean += u * u;
+                let y = (u * drive + 0.12 * u * u).tanh();
+                s[i] = y;
+                mean += y;
             }
-            sq_mean /= n as f64;
-            for i in 0..n {
-                let u = src[i] / norm_div;
-                s[i] = (u * drive + 0.12 * u * u).tanh() - 0.12 * sq_mean;
+            mean /= n as f64;
+            for v in &mut s {
+                *v -= mean;
             }
         } else {
             let drive = if cfg.mode == "crisp" {
@@ -499,6 +502,98 @@ fn sliding_max_centered(input: &[f64], half_win: usize) -> Vec<f64> {
     out
 }
 
+/// O(N) centered boxcar moving average with edge-clamped padding.
+/// Three cascaded passes form a C1-smooth quadratic B-spline kernel of compact support [-3r, +3r].
+fn boxcar_smooth_1d(data: &[f64], half_win: usize) -> Vec<f64> {
+    let n = data.len();
+    if n == 0 || half_win == 0 {
+        return data.to_vec();
+    }
+    let mut prefix = Vec::with_capacity(n + 1);
+    prefix.push(0.0_f64);
+    let mut acc = 0.0;
+    for &v in data {
+        acc += v;
+        prefix.push(acc);
+    }
+    let inv_w = 1.0 / ((2 * half_win + 1) as f64);
+    let first = data[0];
+    let last = data[n - 1];
+    let mut out = vec![0.0_f64; n];
+    for i in 0..n {
+        let lo = i.saturating_sub(half_win);
+        let hi = (i + half_win).min(n - 1);
+        let left_pad = half_win.saturating_sub(i);
+        let right_pad = (i + half_win).saturating_sub(n - 1);
+        let s = (prefix[hi + 1] - prefix[lo])
+            + (left_pad as f64) * first
+            + (right_pad as f64) * last;
+        out[i] = s * inv_w;
+    }
+    out
+}
+
+/// Single click-free 4x true-peak lookahead brickwall limiting pass.
+fn lookahead_limit_pass(
+    audio: &StereoAudio,
+    limit_ceil: f64,
+    release_ms: f64,
+    lookahead_ms: f64,
+) -> StereoAudio {
+    let n = audio.len();
+    if n == 0 {
+        return audio.clone();
+    }
+    let sr = audio.sr as f64;
+
+    // 4x oversampled stereo true-peak envelope
+    let tp_env = true_peak_envelope_stereo(audio, limit_ceil * 0.35);
+
+    // Centered lookahead max window via O(N) monotonic deque
+    let la_samples = ((lookahead_ms * 0.001 * sr).round() as usize).max(6);
+    let peak_env = sliding_max_centered(&tp_env, la_samples);
+
+    let needed: Vec<f64> = peak_env
+        .iter()
+        .map(|&p| (limit_ceil / p.max(EPS)).min(1.0))
+        .collect();
+
+    // Instant attack snap-down + smooth exponential release over release_ms
+    let rel_alpha = (-1.0 / ((release_ms / 1000.0) * sr).max(1.0)).exp();
+    let one_m_ra = 1.0 - rel_alpha;
+    let mut g_state = 1.0_f64;
+    let mut gain = vec![1.0_f64; n];
+    for i in 0..n {
+        if needed[i] < g_state {
+            g_state = needed[i];
+        } else {
+            g_state = one_m_ra * needed[i] + rel_alpha * g_state;
+        }
+        gain[i] = g_state;
+    }
+
+    // 3-pass B-spline smoothing with total radius 3*r <= la_samples guarantees C1-smooth
+    // zero-discontinuity gain modulation AND smooth_gain[t] * tp_env[t] <= limit_ceil everywhere.
+    let r = (la_samples / 3).max(1);
+    let s1 = boxcar_smooth_1d(&gain, r);
+    let s2 = boxcar_smooth_1d(&s1, r);
+    let smooth_gain = boxcar_smooth_1d(&s2, r);
+
+    let mut left = vec![0.0_f64; n];
+    let mut right = vec![0.0_f64; n];
+    for i in 0..n {
+        let g = smooth_gain[i];
+        left[i] = audio.left[i] * g;
+        right[i] = audio.right[i] * g;
+    }
+
+    StereoAudio {
+        left,
+        right,
+        sr: audio.sr,
+    }
+}
+
 fn lookahead_limit(
     audio: &StereoAudio,
     ceiling_lin: f64,
@@ -506,13 +601,23 @@ fn lookahead_limit(
     soft_clip: f64,
 ) -> StereoAudio {
     let n = audio.len();
-    let sr = audio.sr as f64;
-    let mut left = audio.left.clone();
-    let mut right = audio.right.clone();
+    if n == 0 {
+        return audio.clone();
+    }
 
-    // Optional transparent transient soft-clipper
+    // 1. Primary 5ms 4x-true-peak lookahead brickwall limiter handles virtually all gain reduction
+    //    transparently. When soft_clip > 0, allow a small controlled transient crest (+0..+1 dB)
+    //    into the post-limiter soft-clipper so it gently rounds only peak tips without ever squaring.
+    let limit_ceil = if soft_clip > 0.01 {
+        ceiling_lin * (1.0 + 0.12 * soft_clip)
+    } else {
+        ceiling_lin
+    };
+    let mut limited = lookahead_limit_pass(audio, limit_ceil, release_ms, 5.0);
+
+    // 2. Optional gentle post-limiter transient soft-clipper
     if soft_clip > 0.01 {
-        let knee_start = ceiling_lin * (1.0 - 0.22 * soft_clip);
+        let knee_start = ceiling_lin * (1.0 - 0.12 * soft_clip);
         let span = (ceiling_lin - knee_start).max(1e-6);
         let clip_fn = |x: f64| -> f64 {
             let a = x.abs();
@@ -524,50 +629,20 @@ fn lookahead_limit(
             }
         };
         for i in 0..n {
-            left[i] = clip_fn(left[i]);
-            right[i] = clip_fn(right[i]);
+            limited.left[i] = clip_fn(limited.left[i]);
+            limited.right[i] = clip_fn(limited.right[i]);
         }
     }
 
-    // 5ms lookahead stereo peak envelope via O(N) monotonic deque
-    let la_samples = ((0.005 * sr).round() as usize).max(4);
-    let stereo_pk: Vec<f64> = (0..n).map(|i| left[i].abs().max(right[i].abs())).collect();
-    let peak_env = sliding_max_centered(&stereo_pk, la_samples);
-
-    let needed: Vec<f64> = peak_env
-        .iter()
-        .map(|&p| (ceiling_lin / p.max(EPS)).min(1.0))
-        .collect();
-
-    // Causal release smoothing clamped to never exceed `needed`
-    let rel_alpha = (-1.0 / ((release_ms / 1000.0) * sr).max(1.0)).exp();
-    let one_m_ra = 1.0 - rel_alpha;
-    let mut g_state = 1.0_f64;
-    let mut gain = vec![1.0_f64; n];
-    for i in 0..n {
-        g_state = one_m_ra * needed[i] + rel_alpha * g_state;
-        gain[i] = needed[i].min(g_state);
-    }
-
-    // Short ~0.8ms Gaussian smoothing for distortion-free corners (clamped <= needed)
-    let sigma = (0.0008 * sr).max(1.0);
-    let smooth_gain = gaussian_smooth_1d(&gain, sigma);
-    for i in 0..n {
-        let g = needed[i].min(smooth_gain[i]);
-        left[i] *= g;
-        right[i] *= g;
-    }
-
-    let mut limited = StereoAudio {
-        left,
-        right,
-        sr: audio.sr,
-    };
-
-    // 4x oversampled True-Peak brickwall safety trim
+    // 3. 4x oversampled True-Peak brickwall safety guard (catches any inter-sample overshoot
+    //    from soft-clip harmonics or rapid gain modulation without turning down the whole track)
     let max_tp = measure_true_peak_linear(&limited);
-    if max_tp > ceiling_lin {
-        let trim = ceiling_lin / (max_tp + 1e-9);
+    if max_tp > ceiling_lin * 1.005 {
+        limited = lookahead_limit_pass(&limited, ceiling_lin * 0.996, (release_ms * 0.5).max(20.0), 2.5);
+    }
+    let final_tp = measure_true_peak_linear(&limited);
+    if final_tp > ceiling_lin {
+        let trim = ceiling_lin / (final_tp + 1e-9);
         for i in 0..n {
             limited.left[i] *= trim;
             limited.right[i] *= trim;
@@ -584,11 +659,10 @@ pub fn apply_maximizer(audio: &StereoAudio, cfg: &MaximizerParams) -> (StereoAud
     }
 
     if !cfg.enabled {
-        let pk = (0..n)
-            .map(|i| audio.left[i].abs().max(audio.right[i].abs()))
-            .fold(0.0_f64, f64::max);
-        if pk > 0.99 {
-            let s = 0.99 / pk;
+        let tp = measure_true_peak_linear(audio);
+        let safe_ceil = 10.0_f64.powf(-0.5 / 20.0);
+        if tp > safe_ceil {
+            let s = safe_ceil / (tp + 1e-9);
             let mut out = audio.clone();
             for i in 0..n {
                 out.left[i] *= s;
@@ -624,14 +698,21 @@ pub fn apply_maximizer(audio: &StereoAudio, cfg: &MaximizerParams) -> (StereoAud
     let driven = scale_audio(audio, gain_db);
     let mut limited = lookahead_limit(&driven, ceiling_lin, release_ms, soft_clip);
 
-    // Pass 2: fine LUFS convergence trim
-    let (out_lufs, _, _) = measure_lufs(&limited);
-    let err = target_lufs - out_lufs;
-    if err.abs() > 0.25 {
-        let extra = (err * 1.15).clamp(-6.0, 6.0);
-        gain_db = (gain_db + extra).clamp(-18.0, 26.0);
-        let driven2 = scale_audio(audio, gain_db);
-        limited = lookahead_limit(&driven2, ceiling_lin, release_ms, soft_clip);
+    // Pass 2 & optional Pass 3: fine LUFS convergence trim
+    for max_step in [6.0_f64, 3.0_f64] {
+        let (out_lufs, _, _) = measure_lufs(&limited);
+        let err = target_lufs - out_lufs;
+        if err.abs() <= 0.25 {
+            break;
+        }
+        let extra = (err * 1.15).clamp(-max_step, max_step);
+        let next_gain = (gain_db + extra).clamp(-18.0, 24.0);
+        if (next_gain - gain_db).abs() < 0.05 {
+            break;
+        }
+        gain_db = next_gain;
+        let driven_next = scale_audio(audio, gain_db);
+        limited = lookahead_limit(&driven_next, ceiling_lin, release_ms, soft_clip);
     }
 
     (limited, round_n(gain_db, 2))

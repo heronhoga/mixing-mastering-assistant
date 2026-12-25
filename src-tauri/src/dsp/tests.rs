@@ -2,12 +2,13 @@
 
 use std::f64::consts::PI;
 
-use super::analyzer::{analyze_audio, measure_lufs};
+use super::analyzer::{analyze_audio, measure_lufs, measure_true_peak_db};
 use super::assistant::{compute_assistant_settings, find_preset};
 use super::audio_io::{load_audio, save_audio};
-use super::processor::process_master;
-use super::stems::{auto_balance_stems_to_reference, mix_stems, split_stems_dsp};
-use super::StereoAudio;
+use super::biquad::split_lr4_4bands;
+use super::processor::{apply_maximizer, process_master};
+use super::stems::{auto_balance_stems_to_reference, default_stem_strip, mix_stems, split_stems_dsp};
+use super::{MaximizerParams, StereoAudio};
 
 fn make_musical_test_track(
     sr: u32,
@@ -193,4 +194,139 @@ fn test_wav_and_flac_export_roundtrip() {
         let _ = std::fs::remove_file(&out);
     }
     let _ = std::fs::remove_dir(&tmp_dir);
+}
+
+#[test]
+fn test_maximizer_lookahead_prevents_hard_clipping_with_soft_clip_enabled() {
+    let sr = 44100u32;
+    let n = (sr as usize) * 2;
+    let freq = 440.0_f64;
+    // Pure 440 Hz sine at 0.25 amplitude (~-15 LUFS); driving it to -5.0 LUFS forces >10 dB push
+    // well past -1.0 dBTP ceiling. Lookahead limiter must engage cleanly instead of hard-squaring.
+    let left: Vec<f64> = (0..n)
+        .map(|i| 0.25 * (2.0 * PI * freq * (i as f64) / (sr as f64)).sin())
+        .collect();
+    let audio = StereoAudio {
+        left: left.clone(),
+        right: left,
+        sr,
+    };
+
+    let cfg = MaximizerParams {
+        enabled: true,
+        target_lufs: -5.0,
+        ceiling_dbtp: -1.0,
+        release_ms: 85.0,
+        soft_clip: 0.35,
+    };
+    let (out, _drive) = apply_maximizer(&audio, &cfg);
+
+    let tp_db = measure_true_peak_db(&out);
+    assert!(
+        tp_db <= cfg.ceiling_dbtp + 0.05,
+        "True peak {tp_db} exceeded ceiling {}",
+        cfg.ceiling_dbtp
+    );
+
+    // Measure THD on the steady-state middle 1 second via DFT projection onto 440 Hz fundamental
+    let start = sr as usize / 2;
+    let len = sr as usize;
+    let mut cos_acc = 0.0;
+    let mut sin_acc = 0.0;
+    let mut total_sq = 0.0;
+    for k in 0..len {
+        let i = start + k;
+        let phase = 2.0 * PI * freq * (i as f64) / (sr as f64);
+        let x = out.left[i];
+        total_sq += x * x;
+        cos_acc += x * phase.cos();
+        sin_acc += x * phase.sin();
+    }
+    let total_power = total_sq / (len as f64);
+    let fund_amp = (2.0 / (len as f64)) * (cos_acc * cos_acc + sin_acc * sin_acc).sqrt();
+    let fund_power = 0.5 * fund_amp * fund_amp;
+    let harm_power = (total_power - fund_power).max(0.0);
+    let thd = (harm_power / fund_power.max(1e-12)).sqrt();
+
+    assert!(
+        thd < 0.03,
+        "Expected clean lookahead limiting (THD < 3%), got THD = {:.2}% (true peak = {:.2} dBTP)",
+        thd * 100.0,
+        tp_db
+    );
+}
+
+#[test]
+fn test_lr4_4band_crossover_flat_magnitude_sum() {
+    let sr = 44100u32;
+    let n = (sr as usize) * 2;
+    for &freq in &[120.0_f64, 700.0, 4000.0] {
+        let sig: Vec<f64> = (0..n)
+            .map(|i| 0.5 * (2.0 * PI * freq * (i as f64) / (sr as f64)).sin())
+            .collect();
+        let audio = StereoAudio {
+            left: sig.clone(),
+            right: sig,
+            sr,
+        };
+        let bands = split_lr4_4bands(&audio);
+        let skip = sr as usize / 2;
+        let in_sq: f64 = audio.left[skip..].iter().map(|x| x * x).sum();
+        let out_sq: f64 = (skip..n)
+            .map(|i| {
+                let s = bands[0].left[i] + bands[1].left[i] + bands[2].left[i] + bands[3].left[i];
+                s * s
+            })
+            .sum();
+        let diff_db = 10.0 * (out_sq / in_sq.max(1e-12)).log10();
+        assert!(
+            diff_db.abs() < 0.15,
+            "LR4 4-band sum had {diff_db:+.2} dB ripple at crossover {freq} Hz"
+        );
+    }
+}
+
+#[test]
+fn test_stem_mix_headroom_guard_prevents_clipping() {
+    let sig = make_musical_test_track(44100, 1.5, 0.45, 0.35, 0.25, 0.5, 99);
+    let stems = split_stems_dsp(&sig);
+    let mut strips = std::collections::BTreeMap::new();
+    for k in stems.keys() {
+        let mut s = default_stem_strip(k);
+        s.gain_db = 6.0;
+        strips.insert(k.clone(), s);
+    }
+    let mixed = mix_stems(&stems, sig.sr, &strips).unwrap();
+    let tp_db = measure_true_peak_db(&mixed);
+    assert!(
+        tp_db <= -0.95,
+        "Stem mix-bus exceeded headroom guard: {tp_db:.2} dBTP"
+    );
+}
+
+#[test]
+fn test_ab_gain_match_never_clips_quiet_original() {
+    let quiet_target = make_musical_test_track(44100, 1.5, 0.20, 0.12, 0.08, 0.3, 11);
+    let loud_ref = make_musical_test_track(44100, 1.5, 0.75, 0.50, 0.35, 0.5, 22);
+    let t_an = analyze_audio(&quiet_target, false);
+    let r_an = analyze_audio(&loud_ref, false);
+    let (params, _) = compute_assistant_settings(&t_an, &r_an, "Loud Ref");
+    let (mastered, _) = process_master(&quiet_target, &params);
+    let m_an = analyze_audio(&mastered, false);
+
+    let gains = crate::compute_safe_ab_gains(Some(&m_an), Some(&t_an), Some(&r_an));
+
+    let m_out_pk = m_an.true_peak_dbtp.unwrap() + gains.master_db;
+    let t_out_pk = t_an.true_peak_dbtp.unwrap() + gains.target_db;
+    let r_out_pk = r_an.true_peak_dbtp.unwrap() + gains.reference_db;
+
+    assert!(m_out_pk <= -0.45, "Master playback peak clipped: {m_out_pk:.2} dBTP");
+    assert!(t_out_pk <= -0.45, "Target playback peak clipped: {t_out_pk:.2} dBTP");
+    assert!(r_out_pk <= -0.45, "Reference playback peak clipped: {r_out_pk:.2} dBTP");
+
+    let m_lufs = m_an.integrated_lufs + gains.master_db;
+    let t_lufs = t_an.integrated_lufs + gains.target_db;
+    let r_lufs = r_an.integrated_lufs + gains.reference_db;
+    assert!((m_lufs - t_lufs).abs() < 0.05, "Master/Target LUFS mismatch: {m_lufs} vs {t_lufs}");
+    assert!((m_lufs - r_lufs).abs() < 0.05, "Master/Ref LUFS mismatch: {m_lufs} vs {r_lufs}");
 }
