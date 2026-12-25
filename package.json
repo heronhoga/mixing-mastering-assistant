@@ -1,0 +1,16 @@
+{
+  "name": "auramaster",
+  "version": "1.0.0",
+  "description": "AuraMaster - Pure-Rust Mixing & Mastering Assistant Desktop App (Tauri v2)",
+  "scripts": {
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev": "tauri dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "tauri build",
+    "start": "npm run build:frontend && cargo run --manifest-path src-tauri/Cargo.toml --release",
+    "test:dsp": "cargo test --manifest-path src-tauri/Cargo.toml --release"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.3.0"
+  }
+}

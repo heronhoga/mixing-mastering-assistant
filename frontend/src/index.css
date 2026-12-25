@@ -1,0 +1,179 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #44423E #141413;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #141413;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #44423E;
+    border-radius: 2px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #5E5B55;
+  }
+
+  /* Base pointer cursor affordance layer (R-39) */
+  a[href],
+  button,
+  summary,
+  select,
+  label[for],
+  label:has(> input[type='checkbox'], > input[type='radio']),
+  [role='button'],
+  [role='link'],
+  [role='tab'],
+  [role='menuitem'],
+  [role='option'],
+  [role='switch'],
+  [role='radio'],
+  [role='slider'],
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='file'],
+  input[type='submit'],
+  input[type='button'],
+  input[type='reset'],
+  input[type='range'],
+  input[type='color'] {
+    cursor: pointer;
+  }
+
+  :disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+
+  /* Consistent high-contrast focus indicator (R-32, 7.05:1 on surface) */
+  :focus-visible {
+    outline: 2px solid #E29534;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Skip link for keyboard navigation */
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 100;
+  padding: 8px 14px;
+  background: #E29534;
+  color: #141413;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 4px;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 10px;
+}
+
+/* Flat matte studio range slider (zero shadow, zero glow) */
+input[type='range'].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 44px;
+  width: 100%;
+  background: transparent;
+}
+
+@media (min-width: 1024px) {
+  input[type='range'].studio-slider {
+    height: 24px;
+  }
+}
+
+input[type='range'].studio-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #2C2C28;
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: #E29534;
+  border: 1px solid #141413;
+  transition: background-color 100ms ease;
+}
+
+input[type='range'].studio-slider:hover::-webkit-slider-thumb {
+  background: #EDA64B;
+}
+
+input[type='range'].studio-slider:active::-webkit-slider-thumb {
+  background: #ECEAE4;
+}
+
+input[type='range'].studio-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #2C2C28;
+}
+
+input[type='range'].studio-slider::-moz-range-thumb {
+  width: 12px;
+  height: 16px;
+  border-radius: 2px;
+  background: #E29534;
+  border: 1px solid #141413;
+  transition: background-color 100ms ease;
+}
+
+input[type='range'].studio-slider-neutral::-webkit-slider-thumb {
+  background: #D0CCC3;
+}
+
+input[type='range'].studio-slider-neutral:hover::-webkit-slider-thumb {
+  background: #ECEAE4;
+}
+
+input[type='range'].studio-slider-neutral::-moz-range-thumb {
+  background: #D0CCC3;
+}
+
+input[type='range'].studio-slider-overlay::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+input[type='range'].studio-slider-overlay::-moz-range-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
