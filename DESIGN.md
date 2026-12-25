@@ -1,41 +1,42 @@
 # AuraMaster Design Direction
 
 ## Design Read
-Reading this as: Desktop audio mixing and mastering workstation for music producers and audio engineers, in a Calm Matte Studio Utility style, dial ENERGY 1 / RHYTHM 2 / MOTION 1.
+Reading this as: Friendly desktop audio mixing and mastering workstation for musicians, producers, and audio engineers, in a Soft Matte Purple Studio style, dial ENERGY 1 / RHYTHM 2 / MOTION 1.
 
 Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 
 ## Identity & Character
-- **Concept:** Calm Matte Studio Utility. Plain, flat, high-legibility dark surfaces with zero glow, zero gradients, zero skeuomorphic hardware bevels, and zero decorative chrome. Audio curves, level readouts, and direct linear sliders take focus.
-- **Theme:** Fixed dark studio theme. Mastering engineers work in dimmed rooms alongside dark DAWs; matte charcoal prevents screen glare during critical listening.
-- **Identity Motif:** Matte stone-charcoal canvas (`#141413`), quiet 1px structural rules (`#2C2C28`) without nested card boxes, tabular monospace figures strictly for audio telemetry, and a single warm amber accent (`#E29534`) reserved for the primary action and active Master signal.
+- **Concept:** Soft Matte Purple Studio. Calm, approachable matte dusk-plum surfaces with zero glow, zero neon, zero gradients, and zero harsh industrial bevels. Friendly rounded geometry, plain-English guidance, and direct linear controls make mastering approachable without sacrificing precision.
+- **Theme:** Fixed dark matte purple theme. Muted plum-charcoal surfaces prevent screen glare in dimmed rooms while feeling warmer and friendlier than stark black-and-grey DAWs.
+- **Identity Motif:** Matte dusk-plum canvas (`#181622`), soft dusty-violet 1px rules (`#332E47`), gentle `7px` button radii and rounded slider thumbs, tabular monospace figures strictly for audio telemetry, and a single matte lavender accent (`#B8A2E3`) reserved for primary actions and active Master signals.
 
 ## Palette (WCAG AA Verified)
-Active palette: Warm matte charcoal neutrals + 1 primary accent (Warm Amber) + 1 muted reference curve tone (Steel Blue) strictly to separate overlapping audio traces, plus functional Clip Red exclusively for clipping and error states.
+Active palette: Soft matte plum neutrals + 1 primary accent (Soft Lavender) + 1 calm reference curve tone (Soft Sage-Teal) to separate overlapping audio traces cleanly, plus functional Coral-Rose exclusively for clipping and error states.
 
-- **Canvas background:** `#141413`
-- **Surface panel:** `#1B1B19`
-- **Raised control / active fill:** `#262623`
-- **Plot / waveform recess:** `#10100F`
-- **Structural hairline:** `#2C2C28`
-- **Interactive control border:** `#73706A` (3.49:1 on surface, 3.73:1 on canvas, passes WCAG 1.4.11)
-- **Primary ink:** `#ECEAE4` (14.34:1 on surface, 15.32:1 on canvas)
-- **Secondary ink:** `#B2AEA6` (7.80:1 on surface, 6.86:1 on raised)
-- **Muted ink:** `#9B978F` (5.93:1 on surface, 5.21:1 on raised, 6.54:1 on plot)
-- **Primary accent (Amber):** `#E29534` (7.05:1 on surface; `#141413` ink on amber is 7.53:1)
-- **Accent hover:** `#EDA64B` (`#141413` ink on hover is 8.92:1)
-- **Reference signal curve (Steel Blue):** `#84AEC4` (7.26:1 on surface, 8.01:1 on plot)
-- **Clip / Error Red (functional only):** `#E86B61` (5.51:1 on surface; `#FAD6D2` on `#381917` is 11.83:1)
+- **Canvas background:** `#181622`
+- **Surface panel:** `#201D2D`
+- **Raised control / active fill:** `#2B273C`
+- **Raised hover:** `#35304A`
+- **Plot / waveform recess:** `#13111B`
+- **Structural hairline:** `#332E47`
+- **Interactive control border:** `#7E779A` (3.92:1 on surface, 4.24:1 on canvas, passes WCAG 1.4.11)
+- **Primary ink:** `#F2EFFA` (14.51:1 on surface, 15.72:1 on canvas)
+- **Secondary ink:** `#C5BED9` (9.21:1 on surface, 8.05:1 on raised)
+- **Muted ink:** `#A9A1C7` (6.75:1 on surface, 5.90:1 on raised, 7.66:1 on plot)
+- **Primary accent (Soft Lavender):** `#B8A2E3` (7.31:1 on surface, 8.29:1 on plot; `#181622` ink on lavender is 7.92:1)
+- **Accent hover:** `#C9B6EE` (`#181622` ink on hover is 9.70:1)
+- **Reference signal curve (Soft Sage-Teal):** `#86CCC7` (9.00:1 on surface, 10.21:1 on plot)
+- **Clip / Error Coral (functional only):** `#F28482` (6.59:1 on surface; `#FFE3E3` on `#3E1D24` is 12.34:1)
 
 ## Typography
-- **UI Sans:** `'SF Pro Display', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif` for clean native macOS legibility with zero render-blocking font requests.
-- **Tabular Mono:** `'SF Mono', 'Menlo', ui-monospace, monospace` with `tabular-nums`, used strictly for numeric telemetry (LUFS, dBTP, Hz, timecodes, dB values) so numbers stay aligned during playback.
+- **UI Sans:** Native macOS `SF Pro` (`NSFont systemFontOfSize:weight:`) for friendly, crisp legibility.
+- **Tabular Mono:** Native macOS `SF Mono` (`NSFont monospacedSystemFontOfSize:weight:`) used strictly for numeric telemetry (LUFS, dBTP, Hz, timecodes, dB values) so numbers never jitter during playback.
 
 ## Layout & Controls
-- **Flat Docked Workspace:** Slim top bar -> 2-column Track & Reference bar -> asymmetric 2-column main workspace (left: Tonal Balance plot + focused single-module editor or 4-row Stem Mixer; right: flat Output Meters & Notes column) -> slim bottom Waveform & Transport bar.
-- **Direct Linear Controls:** Clean horizontal sliders (`SliderControl`) and center-zero bipolar sliders (`BipolarSlider`) with direct tabular numeric readouts, double-click reset, and native keyboard operation. No skeuomorphic rotary knobs, no LED segment ladders, no decorative status dots.
+- **Flat Docked Workspace:** Friendly top bar -> 2-column Track & Reference drop bar -> asymmetric 2-column workspace (left: interactive Tonal Balance chart + focused single-module editor with helpful descriptions or 4-row Stem Mixer; right: Output Meters & Analysis Notes) -> bottom Waveform & Transport bar.
+- **Approachable Linear Controls:** Rounded horizontal sliders and center-zero bipolar sliders with soft circular thumbs, direct tabular readouts, double-click reset, and full keyboard support. Zero glow, zero gradients, zero skeuomorphic knobs.
 
 ## Geometry, Elevation & Motion
-- **Border Radius:** Consistent restraint: `2px` on meter bars and slider tracks, `4px` on buttons, inputs, and segmented controls, `6px` on the export dialog. No pill buttons or floating cards.
-- **Elevation:** Flat tonal planes separated by 1px rules (`#2C2C28`). Zero inset bevels, zero glow effects. A single functional shadow (`0 12px 32px rgba(0, 0, 0, 0.45)`) is reserved exclusively for the Export modal dialog above its backdrop scrim.
-- **Motion (Dial 1):** 100ms transitions on hover, active, and focus states only. Zero idle loops, pulses, or entrance animations. Respects `prefers-reduced-motion: reduce`. Live level bars update only while audio is playing.
+- **Border Radius:** Friendly restraint: `3px-4px` on meter bars and slider tracks, `7px` on buttons and option controls, `8px` on export dialog containers.
+- **Elevation:** Flat matte tonal planes separated by 1px `#332E47` hairlines. Zero glow effects.
+- **Motion (Dial 1):** Hover, active, and focus states only. Live level meters update only during active playback.

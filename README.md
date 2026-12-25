@@ -1,34 +1,34 @@
-# AuraMaster — Standalone Mixing & Mastering Assistant (Pure Rust + Tauri v2)
+# AuraMaster (Native C++20 macOS Workstation)
 
-An Ozone-inspired standalone desktop app built **100% natively in Rust (Tauri v2 + native macOS WKWebView + 64-bit Rayon-parallelized Rust DSP)** with a React/TypeScript studio UI. Zero Electron, zero Python runtime, zero local HTTP server—just a single self-contained native binary.
+A standalone mixing and mastering desktop app built natively in **C++20** with **Apple CoreAudio / AudioToolbox** and a **Cocoa / AppKit + CoreGraphics** studio UI. Zero Electron, zero Tauri, zero webview, zero external packages to install: compiles directly with Apple Clang in seconds into a self-contained macOS `.app` bundle.
 
 ## Architecture
-- **Desktop Shell & DSP Engine (`src-tauri/`):** Pure Rust compiled with LTO & `opt-level = 3`. Audio decoding (`symphonia`: WAV, FLAC, MP3, M4A, AAC, ALAC, AIFF, OGG), FFT/STFT (`rustfft`), multi-core parallelism (`rayon`), WAV encoding (`hound`), and 24-bit FLAC encoding (`flacenc`) all run in-process. Preview audio streams straight from Rust RAM to Web Audio API via Tauri v2 raw binary IPC (`tauri::ipc::Response`).
-- **Studio UI (`frontend/`):** React + TypeScript + Tailwind dark pro-audio interface with synchronized click-free Web Audio A/B/Reference playback and scientific loudness Gain Match.
+- **64-bit Portable C++20 DSP Engine (`src/dsp/`):** Multi-threaded radix-2 FFT, phase-aligned 4-band Linkwitz-Riley (LR4) crossovers with all-pass compensation, ITU-R BS.1770-4 LUFS/LRA analyzer, 4x oversampled polyphase windowed-sinc True Peak detector, 64-band pink-weighted spectrum, real-cepstrum Minimum-Phase & Linear-Phase Match EQ, 4-band multiband compressor, 4-band Mid/Side stereo imager + mono-bass maker, Tape/Tube/Crisp harmonic exciter, click-free 4x true-peak lookahead brickwall maximizer with controlled post-limiter soft-clipping, and lossless-sum 4-stem separation + ridge-regression auto-balance.
+- **Native CoreAudio Engine (`src/audio/`):** Hardware-accelerated `ExtAudioFile` decoding (WAV, FLAC, MP3, M4A, AAC, ALAC, AIFF, CAF, MP4), Lanczos-3 resampling, real-time `AudioUnit` synchronized A/B/Reference playback with 20 ms crossfade and headroom-safe Gain Match, and detailed master export across **WAV** (16/24/32-bit int & 32-bit float), **FLAC** (16/24-bit), **AIFF** (16/24-bit & 32-bit float), **ALAC** (16/24-bit), **M4A AAC** (128/192/256/320 kbps), and **CAF** (16/24-bit & 32-bit float), with configurable sample rate (Source / 44.1 / 48 / 88.2 / 96 kHz), TPDF dither, and Stereo/Mono channels.
+- **Native Studio UI (`src/ui/`):** Calm Matte Studio Utility interface (`DESIGN.md`) rendered via AppKit and CoreGraphics with native SF Pro / SF Mono typography, drag-and-drop file loading, interactive 4-band EQ trim handles, live L/R peak/RMS/correlation meters, 5-module mastering rack, 4-row stem mixer, and native macOS open/save panels.
 
-## Features
-- **Reference-Guided Master Assistant:** Analyzes your song vs. any commercial Reference Track (or 6 built-in genre targets) across ITU-R BS.1770-4 LUFS, 4× oversampled polyphase True Peak (dBTP), 64-band pink-weighted tonal balance, 4-band dynamic crest factor, and 4-band Mid/Side stereo width & phase correlation.
-- **5-Module Interactive Mastering Chain (64-bit float Rust DSP):**
-  1. **Match EQ:** Real-cepstrum Minimum-Phase (zero pre-ringing) or Linear-Phase FIR matching via overlap-add FFT + subsonic HPF + 4-band sculpt trims.
-  2. **Dynamics:** 4-band Linkwitz-Riley (LR4) multiband glue compressor (bands processed in parallel via Rayon) with transient punch control.
-  3. **Imager:** 4-band Mid/Side stereo width matching + Mono Bass Maker.
-  4. **Exciter:** Tape, Tube, and Crisp band-limited harmonic saturation.
-  5. **Maximizer:** O(N) lookahead brickwall limiter + 4× oversampled true-peak safety ceiling + 2-pass exact LUFS convergence.
-- **4-Stem Mixing Mode (Pre-Master Bus):** Load individual Vocals/Drums/Bass/Other stems or auto-split your stereo mix with lossless-sum Rust HPSS + Mid/Side separation, auto-balance levels against your reference, tweak faders/pan/3-band EQ/compression, and route directly into the mastering bus.
-- **Studio Export:** WAV 24-bit, WAV 16-bit (TPDF dithered), WAV 32-bit float, FLAC 24-bit lossless, and M4A AAC (256 kbps), with native Save dialogs and Reveal in Finder.
+## Building & Running
 
-## Running & Building
+Requires only Xcode Command Line Tools (`clang++` with C++20 on macOS).
 
 ```bash
-# Open the compiled native macOS app directly
-open src-tauri/target/release/bundle/macos/AuraMaster.app
+# Build native macOS app bundle (build/AuraMaster.app)
+make app
 
-# Development mode (hot-reload Vite UI + native Tauri v2 window)
-npm run dev
+# Build and launch AuraMaster.app
+make run
 
-# Run pure-Rust DSP & export test suite
-npm run test:dsp
+# Run the C++20 DSP, limiter, stem, gain-match, and audio I/O test suite
+make test
 
-# Build native macOS .app & .dmg installer
-npm run build
+# Clean build outputs
+make clean
 ```
+
+## Shortcuts
+- `Space`: Play / Pause
+- `1` / `2` / `3`: Switch audition source (Master / Original / Reference)
+- `Cmd+O`: Open Your Track
+- `Cmd+Shift+O`: Open Reference Track
+- `Cmd+E`: Export Master
+- Double-click any slider or EQ trim handle to reset to default
